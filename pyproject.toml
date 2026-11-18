@@ -1,0 +1,59 @@
+[project]
+name = "datation"
+version = "0.1.0"
+description = "Uncertain, partial and multi-calendar date expressions, resolved to sortable bounds"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Olivier Berten"}]
+requires-python = ">=3.11,<4.0"
+keywords = ["date", "calendar", "genealogy", "history", "archive", "fuzzy date"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Topic :: Sociology :: Genealogy",
+    "Topic :: Sociology :: History",
+]
+dependencies = [
+    "python-dateutil>=2.8.0",  # Easter computation
+]
+
+[project.optional-dependencies]
+# Every calendar but the Gregorian: without these, a date in another calendar,
+# an astronomical season or a lunar holiday resolves to no bounds.
+calendars = [
+    "convertdate>=2.3.0",  # Julian, Persian, French Republican, Coptic conversions
+    "ephem>=4.1.4",  # equinoxes, solstices and solar terms; first with Python 3.11 wheels
+    "pyicu>=2.8",  # ICU calendar conversions and localized names
+    "uposatha>=0.1.0",  # Theravada Buddhist observance calendar
+    "lunar-python>=1.2.0",  # Chinese lunar calendar: Gan-Zhi, zodiac, festivals, leap months
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.2.0",
+    "ruff>=0.13.0",
+]
+
+[build-system]
+requires = ["poetry-core>=2.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+packages = [{include = "datation", from = "src"}]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = [
+    # Upstream deprecation in convertdate.hebrew: ``month_days`` is documented
+    # as deprecated in favour of ``month_length``, but the call site is inside
+    # the library itself.
+    "ignore:month_days is deprecated:DeprecationWarning:convertdate.hebrew",
+]
