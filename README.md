@@ -14,12 +14,21 @@ details = DateDetails.from_dict({
 })
 begin, end, reasons = DateService.resolve_with_reasons(details, "Europe/Brussels")
 # begin, end: datation.moment.Moment, in UTC; reasons: why an expression did not resolve
+
+groom = DateDetails.from_dict({
+    "dates": [{"quality": "sure", "granularity": "relative",
+               "offset": {"direction": "before", "years": 24},
+               "reference": {"dates": [{"quality": "sure", "year": "1890", "month": 5, "day": 12}]}}],
+})
+DateService.resolve_with_reasons(groom, "UTC")  # born 13 May 1865 to 12 May 1866
 ```
 
 An expression is a JSON object, `date_details`, of one or more dates bound by a
 relationship (`from_to`, `between`, `either_or`, `and`). Each date carries its
 certainty, its calendar, its granularity — a day, a decade, a season, a holiday,
-a quarter… — and the fields that granularity reads. `DateService` resolves it to
+a quarter… — and the fields that granularity reads. A date may also be counted
+from another, as genealogy records give them: "aged 24 at his wedding",
+"died aged 68 years 3 months 14 days". `DateService` resolves it to
 the earliest and the latest instant it can denote; `datation.catalog` lists what
 an entry form offers (calendars, months by year, eras, seasons, holidays).
 

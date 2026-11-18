@@ -58,7 +58,8 @@ class DateGranularity(StrEnum):
     is second; if only ``year`` is set, precision is year.
 
     The remaining explicit granularities cover supra-annual periods and special
-    cases that cannot be inferred from populated fields alone.
+    cases that cannot be inferred from populated fields alone. ``RELATIVE`` is
+    a date counted from another: an ``offset`` before or after a ``reference``.
     """
 
     MILLENNIUM = "millennium"
@@ -69,6 +70,7 @@ class DateGranularity(StrEnum):
     SEMESTER = "semester"
     TRIMESTER = "trimester"
     HOLIDAY = "holiday"
+    RELATIVE = "relative"  # An offset from a reference date: "24 years before the wedding"
 
 
 class DateQualifier(StrEnum):
@@ -218,7 +220,100 @@ class DateRelationship(StrEnum):
     AND = "and"  # Several dates that all apply
 
 
+class OffsetDirection(StrEnum):
+    """Which side of its reference a relative date lies on."""
+
+    BEFORE = "before"
+    AFTER = "after"
+
+
+#: The units of an offset, longest first. The last one written is the offset's
+#: precision: "24 years" is known to the year, "68 years 3 months 14 days" to
+#: the day.
+OFFSET_UNITS = ("years", "months", "weeks", "days", "hours")
+
+#: How deep relative dates may nest, a reference itself counted from another.
+MAX_RELATIVE_DEPTH = 8
+
+#: Calendars an offset cannot be counted in. The Maya long count is a count of
+#: days with no year or month to add.
+OFFSET_UNSUPPORTED_CALENDARS = frozenset({CalendarType.MAYA_LONG_COUNT})
+
+
 # ─── Value Objects ───────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class RelativeOffset:
+    """How far a relative date lies from its reference, and on which side.
+
+    Spec: #dating-fields - offset field
+
+    The amounts are whole, non-negative and counted in completed units, as an
+    age is: "24 years" is any time from 24 years to just under 25. At least one
+    unit is written; the shortest written is the precision (``unit``).
+    """
+
+    direction: OffsetDirection
+    years: int | None = None
+    months: int | None = None
+    weeks: int | None = None
+    days: int | None = None
+    hours: int | None = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.direction, OffsetDirection):
+            raise DatingError(
+                "dating.relative.offset_invalid",
+                {"field": "direction"},
+                f"an offset lies before or after its reference, not {self.direction!r}",
+            )
+        written = [name for name in OFFSET_UNITS if getattr(self, name) is not None]
+        if not written:
+            raise DatingError("dating.relative.offset_missing", {}, "an offset needs at least one amount")
+        for name in written:
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise DatingError(
+                    "dating.relative.offset_invalid",
+                    {"field": name},
+                    f"the {name} of an offset are a whole number, zero or more",
+                )
+
+    @property
+    def unit(self) -> str:
+        """The shortest unit written: the precision of the offset."""
+        return [name for name in OFFSET_UNITS if getattr(self, name) is not None][-1]
+
+    def amounts(self, extra: int = 0) -> dict[str, int]:
+        """The amount of every unit, ``extra`` added to the shortest written."""
+        values = {name: getattr(self, name) or 0 for name in OFFSET_UNITS}
+        values[self.unit] += extra
+        return values
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert to the stored JSON form."""
+        result: dict[str, Any] = {"direction": self.direction.value}
+        for name in OFFSET_UNITS:
+            value = getattr(self, name)
+            if value is not None:
+                result[name] = value
+        return result
+
+    @classmethod
+    def from_dict(cls, data: Any) -> Self:
+        """Parse the stored JSON form."""
+        if not isinstance(data, dict):
+            raise DatingError("dating.relative.offset_missing", {}, "an offset is an object")
+        try:
+            direction = OffsetDirection(data.get("direction"))
+        except ValueError as exc:
+            raise DatingError(
+                "dating.relative.offset_invalid",
+                {"field": "direction"},
+                f"an offset lies before or after its reference, not {data.get('direction')!r}",
+            ) from exc
+        return cls(direction=direction, **{name: data.get(name) for name in OFFSET_UNITS})
 
 
 @dataclass(frozen=True)
@@ -271,10 +366,15 @@ class DateComponent:
     trimester: int | None = None  # 1, 2, 3, or 4
     holiday: str | None = None  # e.g., "easter", "christmas"
 
+    # A date counted from another (granularity ``relative``)
+    offset: RelativeOffset | None = None
+    reference: "DateDetails | None" = None
+
     def __post_init__(self) -> None:
         """Validate constraints."""
         self._validate_era()
         self._validate_year()
+        self._validate_relative()
 
         # Semester validation
         if self.semester is not None and self.semester not in (1, 2):
@@ -317,6 +417,8 @@ class DateComponent:
         Whether a Japanese code names an era ICU knows is the service's to
         check: the table is not the model's.
         """
+        if self.granularity == DateGranularity.RELATIVE:
+            return  # placed by its reference; an era is refused with the other placing fields
         calendar = self.calendar.value
         if self.calendar == CalendarType.JAPANESE:
             if self.era is None:
@@ -346,6 +448,52 @@ class DateComponent:
                 {"era": str(self.era), "calendar": calendar},
                 f"{self.era!r} is not an era of the {calendar} calendar",
             )
+
+    def _validate_relative(self) -> None:
+        """A relative date is an offset and a reference, and nothing else.
+
+        Its calendar is the one the offset is counted in — 60 Hijri years are
+        some 58 solar ones —, its relation and certainty apply as anywhere.
+        Every field that places a date by itself stays empty.
+        """
+        if self.granularity != DateGranularity.RELATIVE:
+            for name in ("offset", "reference"):
+                if getattr(self, name) is not None:
+                    raise DatingError(
+                        "dating.relative.field_unused",
+                        {"field": name},
+                        f"only a relative date carries an {name}",
+                    )
+            return
+        if self.offset is None:
+            raise DatingError("dating.relative.offset_missing", {}, "a relative date needs an offset")
+        if self.reference is None:
+            raise DatingError("dating.relative.reference_missing", {}, "a relative date needs a reference")
+        for name in _PLACING_FIELDS:
+            if getattr(self, name) is not None:
+                raise DatingError(
+                    "dating.relative.field_unused",
+                    {"field": name},
+                    f"a relative date is placed by its reference and carries no {name}",
+                )
+        if self.calendar in OFFSET_UNSUPPORTED_CALENDARS:
+            raise DatingError(
+                "dating.relative.calendar_unsupported",
+                {"calendar": self.calendar.value},
+                f"an offset cannot be counted in the {self.calendar.value} calendar",
+            )
+        if self.relative_depth() > MAX_RELATIVE_DEPTH:
+            raise DatingError(
+                "dating.relative.too_deep",
+                {"limit": MAX_RELATIVE_DEPTH},
+                f"relative dates nest at most {MAX_RELATIVE_DEPTH} deep",
+            )
+
+    def relative_depth(self) -> int:
+        """How many relative dates lead down to a date placed by itself: 0 for one."""
+        if self.reference is None:
+            return 0
+        return 1 + max((date.relative_depth() for date in self.reference.dates), default=0)
 
     def _validate_year(self) -> None:
         """A year is unsigned and starts at 1; a Maya long count is its own form.
@@ -481,6 +629,10 @@ class DateComponent:
             result["trimester"] = self.trimester
         if self.holiday:
             result["holiday"] = self.holiday
+        if self.offset is not None:
+            result["offset"] = self.offset.to_dict()
+        if self.reference is not None:
+            result["reference"] = self.reference.to_dict()
 
         return result
 
@@ -547,10 +699,25 @@ class DateDetails:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Self:
-        """Parse the stored JSON form."""
+    def from_dict(cls, data: dict[str, Any], _depth: int = 0) -> Self:
+        """Parse the stored JSON form.
+
+        A reference is parsed as an expression of its own, at most
+        ``MAX_RELATIVE_DEPTH`` deep, so a nesting past the limit is refused
+        before it is read rather than by the interpreter's recursion limit.
+        """
+        if _depth > MAX_RELATIVE_DEPTH:
+            raise DatingError(
+                "dating.relative.too_deep",
+                {"limit": MAX_RELATIVE_DEPTH},
+                f"relative dates nest at most {MAX_RELATIVE_DEPTH} deep",
+            )
         dates = []
         for date_data in data.get("dates", []):
+            offset = date_data.get("offset")
+            reference = date_data.get("reference")
+            if reference is not None and not isinstance(reference, dict):
+                raise DatingError("dating.relative.reference_missing", {}, "a reference is a date expression")
             dates.append(
                 DateComponent(
                     quality=DateQuality(date_data["quality"]),
@@ -575,6 +742,8 @@ class DateDetails:
                     semester=date_data.get("semester"),
                     trimester=date_data.get("trimester"),
                     holiday=date_data.get("holiday"),
+                    offset=RelativeOffset.from_dict(offset) if offset is not None else None,
+                    reference=cls.from_dict(reference, _depth + 1) if reference is not None else None,
                 )
             )
 
@@ -594,6 +763,26 @@ class DateDetails:
         return self.dates_relationship == DateRelationship.FROM_TO
 
 
+#: The fields that place a date by themselves, which a relative date leaves empty.
+_PLACING_FIELDS = (
+    "era",
+    "new_year_begin",
+    "qualifier",
+    "year",
+    "month",
+    "day",
+    "hour",
+    "minute",
+    "second",
+    "season_system",
+    "season",
+    "hemisphere",
+    "semester",
+    "trimester",
+    "holiday",
+)
+
+
 __all__ = [
     "DateQuality",
     "DateRelation",
@@ -606,6 +795,11 @@ __all__ = [
     "SeasonSystem",
     "Hemisphere",
     "DateRelationship",
+    "MAX_RELATIVE_DEPTH",
+    "OFFSET_UNITS",
+    "OFFSET_UNSUPPORTED_CALENDARS",
+    "OffsetDirection",
+    "RelativeOffset",
     "DateComponent",
     "DateDetails",
 ]

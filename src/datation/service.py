@@ -27,9 +27,10 @@ from datation.model import (
     DateRelationship,
     Era,
     Hemisphere,
+    OffsetDirection,
     SeasonSystem,
 )
-from datation.moment import Moment, days_in_month
+from datation.moment import Moment, civil_from_days, days_from_civil, days_in_month
 from datation.seasons import (
     CHINESE_24_ORDER,
     CHINESE_24_TERMS,
@@ -1251,8 +1252,64 @@ class DateService:
         if component.relation == DateRelation.AFTER and not is_begin:
             return None
 
+        if component.granularity == DateGranularity.RELATIVE:
+            return DateService._resolve_relative(component, is_begin, default_timezone, errors)
+
         resolved = DateService._resolve_qualified(component, is_begin, errors)
         return _to_utc(resolved, component.timezone or default_timezone)
+
+    @staticmethod
+    def _resolve_relative(
+        component: DateComponent,
+        is_begin: bool,
+        default_timezone: str | None = None,
+        errors: list[DatingError] | None = None,
+    ) -> Moment | None:
+        """One bound of a date counted from its reference (spec #dating-bounds).
+
+        The offset is in completed units, as an age is, and counted between
+        calendar days — or clock hours, for an offset in hours —, not between
+        instants: "24 years before" 12 May 1890 runs from 13 May 1865 to 12 May
+        1866, "3 days after" it is 15 May. The earliest bound is counted from
+        the reference's earliest, the latest from its latest, so an uncertain
+        reference widens the date. Days are those of the date's zone; years and
+        months those of the component's calendar.
+        """
+        offset, reference = component.offset, component.reference
+        if offset is None or reference is None:  # refused by the model; kept for type narrowing
+            return None
+        bound = DateService.calculate_date_begin if is_begin else DateService.calculate_date_end
+        anchor = bound(reference, default_timezone, errors)
+        if anchor is None:
+            # The reference is open on this side, or did not resolve: its own
+            # reasons are already recorded.
+            return None
+
+        before = offset.direction == OffsetDirection.BEFORE
+        # The bound one unit further than the offset — the earliest of a date
+        # before its reference, the latest of a date after it — stops a slot
+        # (a day, or an hour) short of that unit.
+        widened = is_begin == before
+        amounts = offset.amounts(1 if widened else 0)
+        sign = -1 if before else 1
+        slot = timedelta(hours=1) if offset.unit == "hours" else timedelta(days=1)
+        zone = component.timezone or default_timezone
+        try:
+            wall = _wall_clock(anchor, zone)
+            start = wall.replace(minute=0, second=0, microsecond=0)
+            if offset.unit != "hours":
+                start = start.replace(hour=0)
+            moved = _shift(component.calendar, start, amounts, sign)
+            if widened:
+                moved += slot if is_begin else -slot
+            if not is_begin:
+                moved += slot - timedelta(seconds=1)
+        except (DatingError, ValueError) as exc:
+            DateService._record(errors, str(exc), {}, exc=exc)
+            return None
+        if zone:
+            return _to_utc(moved, zone)
+        return moved.as_utc(timedelta(0)) if anchor.utc else moved
 
     @staticmethod
     def _resolve_qualified(
@@ -1616,6 +1673,151 @@ class DateService:
             code="dating.granularity.unsupported",
         )
         return None
+
+
+# ── Relative dates ────────────────────────────────────────────────────────
+
+#: Calendars whose years and months are the Gregorian ones, or are reckoned as
+#: such: the Buddhist and Japanese calendars number Gregorian years their own
+#: way, and an age in a French Republican record is counted in solar years.
+_GREGORIAN_RECKONED = frozenset(
+    {CalendarType.GREGORIAN, CalendarType.BUDDHIST, CalendarType.JAPANESE, CalendarType.FRENCH_REPUBLICAN}
+)
+
+#: Day 0 of ``days_from_civil`` (1970-01-01) as a Julian Day Number.
+_EPOCH_JDN = 2_440_588
+
+
+def _shift(cal: CalendarType, value: Moment, amounts: dict[str, int], sign: int) -> Moment:
+    """``value`` moved by the amounts of an offset, forward (+1) or back (-1).
+
+    Years and months are counted in ``cal``, a day past the end of the month
+    reached falling back to its last day; weeks, days and hours are the same
+    length in every calendar. Years are added first, then months, then the rest.
+    """
+    year, month, day = _shift_calendar(
+        cal, value.year, value.month, value.day, sign * amounts["years"], sign * amounts["months"]
+    )
+    moved = value.replace(year=year, month=month, day=day)
+    return moved + timedelta(days=sign * (7 * amounts["weeks"] + amounts["days"]), hours=sign * amounts["hours"])
+
+
+def _shift_calendar(
+    cal: CalendarType, year: int, month: int, day: int, years: int, months: int
+) -> tuple[int, int, int]:
+    """A proleptic Gregorian day moved by whole years and months of ``cal``."""
+    if years == 0 and months == 0:
+        return year, month, day
+    if cal in _GREGORIAN_RECKONED:
+        return _add_months(year, month, day, 12 * years + months, days_in_month)
+    if cal == CalendarType.JULIAN:
+        julian = _julian_from_days(days_from_civil(year, month, day))
+        moved = _add_months(*julian, 12 * years + months, _julian_month_length)
+        return civil_from_days(_days_from_julian(*moved))
+    icu_name = _ICU_CALENDAR_NAMES.get(cal)
+    if icu_name is None:
+        raise DatingError(
+            "dating.relative.calendar_unsupported",
+            {"calendar": cal.value},
+            f"an offset cannot be counted in the {cal.value} calendar",
+        )
+    return _icu_shift(cal, icu_name, year, month, day, years, months)
+
+
+def _add_months(year: int, month: int, day: int, months: int, month_length: Any) -> tuple[int, int, int]:
+    """A date of a twelve-month calendar moved by ``months``, the day kept within the month."""
+    new_year, index = divmod(12 * year + month - 1 + months, 12)
+    return new_year, index + 1, min(day, month_length(new_year, index + 1))
+
+
+def _julian_month_length(year: int, month: int) -> int:
+    """Length of a month of the Julian calendar, every fourth year a leap year."""
+    if month == 2:
+        return 29 if year % 4 == 0 else 28
+    return 30 if month in (4, 6, 9, 11) else 31
+
+
+def _julian_from_days(days: int) -> tuple[int, int, int]:
+    """The Julian date, astronomical year, of a day count from 1970-01-01.
+
+    The arithmetic of the Julian Day Number, with floor division, which keeps
+    it exact before the Julian period began in 4713 BC.
+    """
+    c = days + _EPOCH_JDN + 32082
+    d = (4 * c + 3) // 1461
+    e = c - 1461 * d // 4
+    m = (5 * e + 2) // 153
+    return d - 4800 + m // 10, m + 3 - 12 * (m // 10), e - (153 * m + 2) // 5 + 1
+
+
+def _days_from_julian(year: int, month: int, day: int) -> int:
+    """The day count from 1970-01-01 of a Julian date, astronomical year."""
+    a = (14 - month) // 12
+    y = year + 4800 - a
+    m = month + 12 * a - 3
+    return day + (153 * m + 2) // 5 + 365 * y + y // 4 - 32083 - _EPOCH_JDN
+
+
+def _icu_shift(
+    cal: CalendarType, icu_name: str, year: int, month: int, day: int, years: int, months: int
+) -> tuple[int, int, int]:
+    """A proleptic Gregorian day moved by years and months of an ICU calendar.
+
+    The day is taken at noon, so no zone ICU applies moves it across midnight.
+    """
+    try:
+        import icu
+    except ImportError as exc:
+        raise DatingError(
+            "dating.conversion.failed",
+            {"calendar": cal.value, "date": f"{year}/{month}/{day}"},
+            "PyICU is needed to count years and months of this calendar",
+        ) from exc
+    try:
+        gregorian = icu.GregorianCalendar(icu.Locale("en"))
+        gregorian.setGregorianChange(_ICU_PROLEPTIC)
+        gregorian.clear()
+        gregorian.set(_ICU_EXTENDED_YEAR, year)
+        gregorian.set(icu.Calendar.MONTH, month - 1)
+        gregorian.set(icu.Calendar.DATE, day)
+        gregorian.set(icu.Calendar.HOUR_OF_DAY, 12)
+        target = icu.Calendar.createInstance(icu.Locale(f"en@calendar={icu_name}"))
+        target.setTime(gregorian.getTime())
+        if years:
+            target.add(icu.Calendar.YEAR, years)
+        if months:
+            target.add(icu.Calendar.MONTH, months)
+        gregorian.setTime(target.getTime())
+        return (
+            gregorian.get(_ICU_EXTENDED_YEAR),
+            gregorian.get(icu.Calendar.MONTH) + 1,
+            gregorian.get(icu.Calendar.DATE),
+        )
+    except Exception as exc:
+        raise DatingError(
+            "dating.conversion.failed",
+            {"calendar": cal.value, "date": f"{year}/{month}/{day}"},
+            f"ICU could not count {years} years and {months} months from {year}/{month}/{day}: {exc}",
+        ) from exc
+
+
+def _wall_clock(value: Moment, timezone_name: str | None) -> Moment:
+    """The wall-clock moment of ``value`` in ``timezone_name`` (UTC without one).
+
+    A moment that is already a wall-clock value is returned as it is: it was
+    resolved without a zone, as the rest of its expression. Outside the years
+    ``datetime`` reaches, the zone's earliest offset applies (``_zone_offset``).
+    """
+    if not value.utc:
+        return value
+    try:
+        zone = ZoneInfo(timezone_name or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        zone = ZoneInfo("UTC")
+    if 2 <= value.year <= 9998:
+        return Moment.from_datetime(value.to_datetime().astimezone(zone).replace(tzinfo=None))
+    naive = value.replace(utc=False)
+    return naive + _zone_offset(naive, zone)
 
 
 # ── Helper functions ──────────────────────────────────────────────────────

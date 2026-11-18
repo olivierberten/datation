@@ -82,6 +82,9 @@ Sections are referred to as §1 to §8.
   - `semester` = Half-year
   - `trimester` = Quarter
   - `holiday` = Holiday or calendar event
+  - `relative` = A date counted from another — "the groom is 24", "died aged
+    68 years 3 months 14 days": an `offset` before or after a `reference`
+    (below)
 
 - `qualifier`: Sub-period qualifier (optional)
   - `early` = Beginning (first third)
@@ -269,6 +272,41 @@ Sections are referred to as §1 to §8.
     `dating.holiday.calendar_mismatch` (params `holiday`, `expected`, `given`),
     rather than read its year in a calendar the expression does not name. A
     holiday component carries no `month` or `day`: the holiday fixes them.
+
+**Relative dates:**
+
+A component of granularity `relative` is placed by another date:
+
+- `offset`: how far from it, and on which side
+  - `direction`: `before` or `after`
+  - `years`, `months`, `weeks`, `days`, `hours`: whole numbers, zero or more,
+    at least one written. They are **completed units**, as an age is: "24
+    years" is any time from 24 years to just under 25. The shortest unit
+    written is the offset's precision — "68 years 3 months 14 days" is known to
+    the day, "24 years 0 months" to the month
+- `reference`: the date it is counted from, a whole `date_details` expression,
+  which may itself be relative (at most eight deep, `dating.relative.too_deep`)
+- `calendar`: the calendar the years and months are counted in — 60 Hijri
+  years are some 58 solar ones. An entry form sets it to the reference's. The
+  Gregorian, Buddhist, Japanese and French Republican calendars count Gregorian
+  years and months, the Julian its own, the others ICU's; the Maya long count
+  has none to count (`dating.relative.calendar_unsupported`)
+- `quality`, `relation` and `timezone` apply as anywhere; every field that
+  places a date by itself — `year` to `second`, `era`, `qualifier`, the season,
+  semester, trimester and holiday fields — stays empty
+  (`dating.relative.field_unused`), and only a relative component carries an
+  `offset` or a `reference`
+
+An application that keeps the reference elsewhere (a person's birth, an
+event) writes the component when it resolves the date, the reference copied
+in: the expression stands on its own.
+
+Refusals: `dating.relative.offset_missing`, `dating.relative.offset_invalid`
+(param `field`), `dating.relative.reference_missing`,
+`dating.relative.field_unused` (param `field`),
+`dating.relative.calendar_unsupported` (param `calendar`),
+`dating.relative.too_deep` (param `limit`). A reference that does not resolve
+reports its own reasons.
 
 **Double years (slash in year):**
 
@@ -528,6 +566,46 @@ Use cases for `as_of`:
 - Civil status: "Was married in 1990" (without knowing the wedding or divorce date)
 
 For a document or an event, `on` is generally more appropriate, since it is bounded in time.
+
+**Relative date - "aged 24 at his wedding on 12 May 1890":**
+
+```json
+{
+  "dates": [{
+    "quality": "sure",
+    "relation": "on",
+    "calendar": "gregorian",
+    "granularity": "relative",
+    "offset": {"direction": "before", "years": 24},
+    "reference": {
+      "dates": [{"quality": "sure", "granularity": "date", "year": "1890", "month": 5, "day": 12}]
+    }
+  }],
+  "dates_relationship": null,
+  "comment": "Birth of the groom, from his age in the marriage record"
+}
+```
+→ `date_begin` = 1865-05-13 00:00:00  
+→ `date_end` = 1866-05-12 23:59:59
+
+**Relative date - "died on 3 March 1890 aged 68 years 3 months 14 days":**
+
+```json
+{
+  "dates": [{
+    "quality": "sure",
+    "granularity": "relative",
+    "offset": {"direction": "before", "years": 68, "months": 3, "days": 14},
+    "reference": {
+      "dates": [{"quality": "sure", "granularity": "date", "year": "1890", "month": 3, "day": 3}]
+    }
+  }],
+  "dates_relationship": null,
+  "comment": "Birth, from the age in the death record"
+}
+```
+→ `date_begin` = 1821-11-19 00:00:00  
+→ `date_end` = 1821-11-19 23:59:59
 
 ## 4. Non-Western Cultural Examples
 
@@ -848,6 +926,22 @@ era, has no decade, century or millennium, and `maya_long_count` takes the
   - Computed according to the season system and hemisphere (§5)
   - e.g. northern winter 2024 → 2024-12-21 to 2025-03-19 (astronomical via
     ephem: from the solstice to the day before the equinox)
+
+- **relative**:
+  - Counted between calendar days of the component's zone (clock hours for
+    an offset in hours), years and months in the component's calendar: years
+    first, then months, a day past the end of the month reached falling back
+    to its last day, then weeks, days and hours
+  - Before its reference, the date runs from one unit more than the offset
+    before the reference's earliest bound, that day (or hour) excluded, to the
+    offset before its latest: "24 years before 12 May 1890" → 1865-05-13 to
+    1866-05-12
+  - After its reference, it runs from the offset after the reference's
+    earliest bound to one unit more after its latest, that day (or hour)
+    excluded: "3 days after 12 May 1890" → 1890-05-15
+  - An uncertain reference widens the date ("24 years before 1890" →
+    1865-01-02 to 1866-12-31); a reference open on one side leaves the date
+    open there
 
 **Qualifier application:**
 
