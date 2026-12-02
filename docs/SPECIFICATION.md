@@ -60,10 +60,12 @@ Sections are referred to as §1 to §8.
 - `relation`: Temporal relation of the date
   - `on` = On this date (one-time event, default)
   - `as_of` = As of (state known at this point, without known start/end)
-  - `before` = Before this date
-  - `after` = After this date
-  - `from` = From (used with dates_relationship)
-  - `to` = Until (used with dates_relationship)
+  - `before` = Before this date, the date excluded
+  - `after` = After this date, the date excluded
+  - `from` = From this date on, the date included; also the first date of a
+    `from_to` relationship
+  - `to` = Up to this date, the date included; also the second date of a
+    `from_to` relationship
 
 **Granularity and precision:**
 
@@ -980,11 +982,31 @@ any calendar; given a coarser date it is refused
 
 - **relation = "before"**:
   - `date_begin` = NULL
-  - `date_end` = end of the specified period
+  - `date_end` = one second before the start of the specified period: the
+    period itself is excluded
+  - e.g. before 1970 → `date_end` 1969-12-31 23:59:59
 
 - **relation = "after"**:
+  - `date_begin` = one second after the end of the specified period: the
+    period itself is excluded
+  - `date_end` = NULL
+  - e.g. after 1970 → `date_begin` 1971-01-01 00:00:00; after May 1970 →
+    1970-06-01 00:00:00
+
+- **relation = "from"** (alone):
   - `date_begin` = start of the specified period
   - `date_end` = NULL
+  - e.g. from 1970 → `date_begin` 1970-01-01 00:00:00
+
+- **relation = "to"** (alone):
+  - `date_begin` = NULL
+  - `date_end` = end of the specified period
+  - e.g. to 1970 → `date_end` 1970-12-31 23:59:59
+
+The specified period is the one the component names with its qualifier
+applied, in its zone: "after early 1970" begins once the first third of 1970
+is over. Under `from_to`, `from` and `to` bound the period both dates span
+(above).
 
 **Calendar conversion:**
 
@@ -1057,8 +1079,8 @@ DateService.calculate_date_end(details, default_timezone) -> Moment | None
 `resolve_with_reasons` returns both bounds and every reason one could not be
 computed, each a `DatingError` with its code and parameters, reported once. A
 pair of null bounds no reason explains is reported as `dating.unresolvable`:
-only `before` and `after` legitimately leave one end open, and neither leaves
-both. `calculate_date_begin` and `calculate_date_end` answer `None` for what
+the open-ended relations (`before`, `after`, and `from` or `to` alone)
+legitimately leave one end open, and none leaves both. `calculate_date_begin` and `calculate_date_end` answer `None` for what
 they cannot resolve, for a caller that must not be stopped by a bad date. A
 structure that cannot be read at all raises a `DatingError` from
 `DateDetails.from_dict`, or a `KeyError` or `TypeError` for a payload that is

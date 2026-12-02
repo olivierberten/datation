@@ -40,10 +40,10 @@ class DateRelation(StrEnum):
 
     ON = "on"  # On this date (single event, default)
     AS_OF = "as_of"  # State known at this point, no known start/end
-    BEFORE = "before"  # Before this date
-    AFTER = "after"  # After this date
-    FROM = "from"  # Starting from (used with dates_relationship)
-    TO = "to"  # Up to (used with dates_relationship)
+    BEFORE = "before"  # Before this date, the date itself excluded
+    AFTER = "after"  # After this date, the date itself excluded
+    FROM = "from"  # From this date on, the date included; the start of from_to
+    TO = "to"  # Up to this date, the date included; the end of from_to
 
 
 class DateGranularity(StrEnum):

@@ -125,7 +125,8 @@ class TestTheReference:
         before_1890 = {"quality": "sure", "relation": "before", "year": "1890"}
         begin, end, reasons = _bounds(_relative({"years": 24, "direction": "before"}, before_1890))
         assert begin is None and reasons == []
-        assert end == _day(date(1866, 12, 31))[1]
+        # The reference ends on 31 December 1889, 1890 itself excluded.
+        assert end == _day(date(1889, 12, 31) - relativedelta(years=24))[1]
 
     def test_a_reference_that_does_not_resolve_says_why(self):
         unknown = {

@@ -103,6 +103,15 @@ logger = logging.getLogger(__name__)
 
 # Map CalendarType → ICU calendar keyword (for calendars handled via PyICU).
 # Chinese is kept here as fallback if lunar-python is not installed.
+#: Relations that leave the begin open: the date lies before, or up to, the
+#: one written.
+_OPEN_BEGIN = frozenset({DateRelation.BEFORE, DateRelation.TO})
+#: Relations that leave the end open: the date lies after, or from, the one
+#: written.
+_OPEN_END = frozenset({DateRelation.AFTER, DateRelation.FROM})
+#: The step bounds are counted in: an end is the last second of its period.
+_ONE_SECOND = timedelta(seconds=1)
+
 _ICU_CALENDAR_NAMES: dict[CalendarType, str] = {
     CalendarType.BUDDHIST: "buddhist",
     CalendarType.INDIAN: "indian",
@@ -1143,8 +1152,8 @@ class DateService:
         reason instead, and this is where it is collected.
 
         A pair of null bounds that no reason explains is itself reported: only
-        ``before`` and ``after`` legitimately leave one end open, and neither
-        leaves both.
+        the open-ended relations (``before``, ``after``, ``from`` and ``to``
+        alone) legitimately leave one end open, and none leaves both.
         """
         collected: list[DatingError] = []
         begin = DateService.calculate_date_begin(details, default_timezone, collected)
@@ -1185,7 +1194,7 @@ class DateService:
             return None
 
         first = details.dates[0]
-        if first.relation == DateRelation.BEFORE:
+        if first.relation in _OPEN_BEGIN:
             return None
 
         rel = details.dates_relationship
@@ -1218,7 +1227,7 @@ class DateService:
             return None
 
         last = details.dates[-1]
-        if last.relation == DateRelation.AFTER:
+        if last.relation in _OPEN_END:
             return None
 
         rel = details.dates_relationship
@@ -1242,16 +1251,34 @@ class DateService:
     ) -> Moment | None:
         """Resolve a DateComponent to a proleptic Gregorian moment.
 
-        The two open-ended relations leave their own end unresolved by design,
-        so they record nothing.
+        The open-ended relations leave one end unresolved by design, so they
+        record nothing there. ``from`` and ``to`` include the period they name;
+        ``after`` and ``before`` exclude it, so their bound is the second just
+        past the period's far edge: "after 1970" begins on 1 January 1971.
         """
         if component.relation == DateRelation.AS_OF:
             is_begin = True
-        if component.relation == DateRelation.BEFORE and is_begin:
+        if component.relation in _OPEN_BEGIN and is_begin:
             return None
-        if component.relation == DateRelation.AFTER and not is_begin:
+        if component.relation in _OPEN_END and not is_begin:
             return None
 
+        if component.relation == DateRelation.AFTER:
+            edge = DateService._resolve_edge(component, False, default_timezone, errors)
+            return edge + _ONE_SECOND if edge is not None else None
+        if component.relation == DateRelation.BEFORE:
+            edge = DateService._resolve_edge(component, True, default_timezone, errors)
+            return edge - _ONE_SECOND if edge is not None else None
+        return DateService._resolve_edge(component, is_begin, default_timezone, errors)
+
+    @staticmethod
+    def _resolve_edge(
+        component: DateComponent,
+        is_begin: bool,
+        default_timezone: str | None = None,
+        errors: list[DatingError] | None = None,
+    ) -> Moment | None:
+        """The first or last second of the period a component names, in UTC."""
         if component.granularity == DateGranularity.RELATIVE:
             return DateService._resolve_relative(component, is_begin, default_timezone, errors)
 

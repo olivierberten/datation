@@ -616,7 +616,7 @@ class TestDateCalculation:
         assert end == Moment(1975, 1, 1, 0, 0, 0)
 
     def test_relation_before_null_begin(self):
-        """Test relation='before' sets date_begin to None."""
+        """relation='before' leaves date_begin open and ends before the year begins."""
         details = DateDetails(
             dates=[
                 DateComponent(
@@ -634,10 +634,10 @@ class TestDateCalculation:
         end = DateService.calculate_date_end(details)
 
         assert begin is None
-        assert end == Moment(2000, 12, 31, 23, 59, 59)
+        assert end == Moment(2000, 1, 1) - timedelta(seconds=1)
 
     def test_relation_after_null_end(self):
-        """Test relation='after' sets date_end to None."""
+        """relation='after' leaves date_end open and begins once the year is over."""
         details = DateDetails(
             dates=[
                 DateComponent(
@@ -654,7 +654,7 @@ class TestDateCalculation:
         begin = DateService.calculate_date_begin(details)
         end = DateService.calculate_date_end(details)
 
-        assert begin == Moment(2000, 1, 1, 0, 0, 0)
+        assert begin == Moment(2000, 12, 31, 23, 59, 59) + timedelta(seconds=1)
         assert end is None
 
     def test_early_decade(self):
