@@ -1114,6 +1114,30 @@ An unknown season, or `temperate_4` without a hemisphere, raises a `DatingError`
 (`dating.season.unknown`, `dating.hemisphere.required`), reported by
 `DateService.resolve_with_reasons` like any other reason (§6).
 
+### Shift <a name="dating-shift"></a>
+
+`shift_date_details`, in `datation.shift`, moves an expression by a fixed
+duration, as a wrong clock is corrected — a camera two hours ahead stamped
+every photo two hours late:
+
+```python
+shift_date_details(details: DateDetails, seconds: int) -> DateDetails
+```
+
+Every component moves by `seconds` (later when positive) on the wall clock: the
+fields as written move, `timezone` stays, and so do the relation, quality and
+the fraction of a second a component carries. The duration's precision is the
+longest unit it is a whole number of — a day, an hour, a minute or a second.
+
+Every component moves, or none. A component refuses the expression when it is
+not a Gregorian date of granularity `date`, written from the year down without
+a gap, without qualifier, `new_year_begin` or double year
+(`dating.shift.unsupported`); when it is written less precisely than the
+duration — a date known to the day moved by hours (`dating.shift.too_coarse`);
+or when the result leaves the years a date may hold
+(`dating.shift.out_of_range`). A year moved before the common era is written
+with `era: "bce"`. A duration of zero changes nothing.
+
 ## 8. Catalog <a name="dating-catalog"></a>
 
 `datation.catalog` lists what a date entry form offers. Each listing takes a
