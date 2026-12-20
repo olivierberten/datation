@@ -23,4 +23,7 @@ jobs:
       - name: Lint
         run: ruff check src tests
       - name: Test
+        # Every calendar library installed: one that does not import fails the run.
+        env:
+          DATATION_ALL_EXTRAS: "1"
         run: pytest -v --tb=short
