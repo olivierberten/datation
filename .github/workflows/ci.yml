@@ -1,0 +1,26 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install the ICU development files
+        # PyICU, of the calendars extra, builds against them.
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libicu-dev pkg-config
+      - name: Install
+        run: pip install ".[calendars]" "pytest>=8.2.0" "ruff>=0.13.0"
+      - name: Lint
+        run: ruff check src tests
+      - name: Test
+        run: pytest -v --tb=short
