@@ -38,7 +38,7 @@ The format and the computation of the bounds are specified in
 ## Installation
 
 ```
-pip install "datation[calendars] @ git+https://github.com/olivierberten/datation@v0.1.0"
+pip install "datation[calendars] @ git+https://github.com/olivierberten/datation"
 ```
 
 Without the `calendars` extra only the Gregorian calendar resolves. The extra
