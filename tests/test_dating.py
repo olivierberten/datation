@@ -8,6 +8,7 @@ from datetime import timedelta
 
 import pytest
 
+from datation.errors import DatingError
 from datation.model import (
     CalendarType,
     DateComponent,
@@ -433,6 +434,27 @@ class TestDateService:
 
         result = DateService.parse_date_details(invalid_data)
         assert result is None
+
+    @pytest.mark.parametrize(
+        "malformed",
+        [
+            {"dates": "1850"},
+            {"dates": ["1850"]},
+            {"dates": [None]},
+            ["not", "an", "object"],
+            "1850",
+            {"dates": [{"quality": "sure", "year": "1850", "offset": 3}]},
+        ],
+    )
+    def test_parse_malformed_returns_none(self, malformed):
+        """A payload of the wrong shape is unreadable, not a crash."""
+        assert DateService.parse_date_details(malformed) is None
+
+    def test_malformed_shape_carries_its_code(self):
+        with pytest.raises(DatingError) as caught:
+            DateDetails.from_dict({"dates": "1850"})
+        assert caught.value.code == "dating.date_details.malformed"
+        assert caught.value.params == {"field": "dates"}
 
     def test_parse_none(self):
         """Test parsing None returns None."""

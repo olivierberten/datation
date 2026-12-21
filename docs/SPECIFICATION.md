@@ -1083,9 +1083,11 @@ the open-ended relations (`before`, `after`, and `from` or `to` alone)
 legitimately leave one end open, and none leaves both. `calculate_date_begin` and `calculate_date_end` answer `None` for what
 they cannot resolve, for a caller that must not be stopped by a bad date. A
 structure that cannot be read at all raises a `DatingError` from
-`DateDetails.from_dict`, or a `KeyError` or `TypeError` for a payload that is
-not one; `dating.date_details.malformed` is the code an application reports for
-these.
+`DateDetails.from_dict`: with the code `dating.date_details.malformed` (param
+`field`) when the payload is not an object or `dates` is not a list of objects,
+or a `KeyError` or `TypeError` for a member that is missing or of the wrong
+type; `dating.date_details.malformed` is the code an application reports for
+all of these. `DateService.parse_date_details` answers `None` for any of them.
 
 `SeasonCalculator`, in `datation.service`, computes season ranges; `DateService` calls it for every `season` component.
 

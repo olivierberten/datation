@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Self
 
-from datation.errors import DatingError
+from datation.errors import MALFORMED, DatingError
 from datation.long_count import LongCount
 from datation.moment import MAX_ABS_YEAR
 
@@ -712,8 +712,13 @@ class DateDetails:
                 {"limit": MAX_RELATIVE_DEPTH},
                 f"relative dates nest at most {MAX_RELATIVE_DEPTH} deep",
             )
+        if not isinstance(data, dict):
+            raise DatingError(MALFORMED, {"field": "date_details"}, "an expression is an object")
+        listed = data.get("dates", [])
+        if not isinstance(listed, list) or not all(isinstance(item, dict) for item in listed):
+            raise DatingError(MALFORMED, {"field": "dates"}, "dates is a list of objects")
         dates = []
-        for date_data in data.get("dates", []):
+        for date_data in listed:
             offset = date_data.get("offset")
             reference = date_data.get("reference")
             if reference is not None and not isinstance(reference, dict):

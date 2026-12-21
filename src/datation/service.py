@@ -1075,7 +1075,7 @@ class DateService:
             return None
         try:
             return DateDetails.from_dict(data)
-        except (ValueError, KeyError) as e:
+        except (ValueError, KeyError, TypeError) as e:
             logger.warning("Invalid date_details: %s", e)
             return None
 
